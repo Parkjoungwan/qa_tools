@@ -55,7 +55,7 @@ def adb(serial, *cmd, capture=False):
 def save_cap(serial: str, dest: Path):
     dest.write_bytes(adb(serial, "exec-out", "screencap", "-p", capture=True))
 
-def worker(serial: str, evs: List[Event], start: float, out_dir: Path):
+def worker(serial: str, evs: List[Event], start: float, out_dir: Union[Path, None]):
     for t, kind, args in evs:
         time.sleep(max(0, start + t - time.time()))
         if kind == "tap":
@@ -66,14 +66,19 @@ def worker(serial: str, evs: List[Event], start: float, out_dir: Path):
             adb(serial, "shell", "input", "swipe", x1, y1, x2, y2, dur)
         elif kind == "text":
             text, = args
-            adb(serial, "shell", "input", "text", text)
-        else:  # cap
-            save_cap(serial, out_dir / f"{serial}_{t:.2f}.png")
+            adb(serial, "shell", "input", "text", f"'{text}'")
+        elif kind == "cap":
+            if out_dir:
+                save_cap(serial, out_dir / f"{serial}_{t:.2f}.png")
 
 def replay_once(path: Path, stop_evt: threading.Event) -> bool:
     evs = load_events(path)
-    out_dir = Path("log_images") / f"{path.stem}_{datetime.datetime.now():%Y%m%d_%H%M%S}"
-    out_dir.mkdir(parents=True, exist_ok=True)
+
+    has_cap = any(e[1] == "cap" for ev_list in evs.values() for e in ev_list)
+    out_dir = None
+    if has_cap:
+        out_dir = Path("log_images") / f"{path.stem}_{datetime.datetime.now():%Y%m%d_%H%M%S}"
+        out_dir.mkdir(parents=True, exist_ok=True)
 
     start = time.time() + 1
     procs = [mp.Process(target=worker, args=(s, e, start, out_dir))
